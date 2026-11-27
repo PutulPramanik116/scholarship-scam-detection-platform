@@ -1,0 +1,233 @@
+// Production PostgreSQL Prisma Schema for Scholarship Scam Detection Platform
+// To use: copy this file to schema.prisma and set DATABASE_URL=postgresql://user:pass@host:5432/dbname in .env
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id                String             @id @default(cuid())
+  name              String
+  email             String             @unique
+  password          String
+  role              String             @default("STUDENT") // STUDENT, ADMIN
+  avatarUrl         String?
+  college           String?
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+  scans             Scan[]
+  reports           ScamReport[]
+  savedScholarships SavedScholarship[]
+  adminActivities   AdminActivity[]
+  notifications     Notification[]
+
+  @@index([email])
+  @@index([role])
+}
+
+model Organization {
+  id                 String        @id @default(cuid())
+  name               String
+  legalName          String?
+  officialWebsite    String
+  domain             String        @unique
+  contactEmail       String?
+  contactPhone       String?
+  address            String?
+  country            String        @default("India")
+  state              String?
+  isVerified         Boolean       @default(false)
+  verificationStatus String        @default("UNVERIFIED")
+  notes              String?
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+  scholarships       Scholarship[]
+
+  @@index([domain])
+  @@index([verificationStatus])
+}
+
+model Scholarship {
+  id                 String             @id @default(cuid())
+  title              String
+  organizationId     String?
+  organization       Organization?      @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  organizationName   String
+  description        String
+  amount             Float              @default(0)
+  currency           String             @default("INR")
+  deadline           DateTime?
+  eligibility        String
+  category           String             @default("GENERAL")
+  educationLevel     String             @default("UNDERGRADUATE")
+  state              String             @default("All India")
+  isGovt             Boolean            @default(false)
+  applicationUrl     String?
+  officialWebsiteUrl String?
+  sourceUrl          String?
+  verificationStatus String             @default("UNVERIFIED")
+  isFeatured         Boolean            @default(false)
+  isDemo             Boolean            @default(true)
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+  scans              Scan[]
+  savedBy            SavedScholarship[]
+  scamReports        ScamReport[]
+  sourceReferences   SourceReference[]
+
+  @@index([category])
+  @@index([isGovt])
+  @@index([verificationStatus])
+  @@index([isFeatured])
+}
+
+model Scan {
+  id                 String           @id @default(cuid())
+  userId             String?
+  user               User?            @relation(fields: [userId], references: [id], onDelete: SetNull)
+  scholarshipId      String?
+  scholarship        Scholarship?     @relation(fields: [scholarshipId], references: [id], onDelete: SetNull)
+  submittedUrl       String?
+  scholarshipTitle   String
+  organizationName   String?
+  rawDescription     String
+  feeDemanded        Float            @default(0)
+  paymentNotes       String?
+  overallRiskScore   Int              @default(0)
+  riskLevel          String           @default("LOW")
+  confidenceScore    Int              @default(85)
+  isInsufficientData Boolean          @default(false)
+  explanation        String
+  status             String           @default("COMPLETED")
+  ipAddress          String?
+  userAgent          String?
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+  detectionResult    DetectionResult?
+  fraudIndicators    FraudIndicator[]
+
+  @@index([userId])
+  @@index([riskLevel])
+  @@index([createdAt])
+}
+
+model DetectionResult {
+  id                 String   @id @default(cuid())
+  scanId             String   @unique
+  scan               Scan     @relation(fields: [scanId], references: [id], onDelete: Cascade)
+  domainScore        Int      @default(0)
+  domainFindings     String
+  paymentScore       Int      @default(0)
+  paymentFindings    String
+  orgScore           Int      @default(0)
+  orgFindings        String
+  similarityScore    Int      @default(0)
+  similarityFindings String
+  languageScore      Int      @default(0)
+  languageFindings   String
+  summary            String
+  recommendedActions String
+  createdAt          DateTime @default(now())
+}
+
+model FraudIndicator {
+  id              String   @id @default(cuid())
+  scanId          String
+  scan            Scan     @relation(fields: [scanId], references: [id], onDelete: Cascade)
+  category        String
+  indicatorName   String
+  severity        String
+  weight          Int      @default(5)
+  matchedEvidence String
+  explanation     String
+  createdAt       DateTime @default(now())
+
+  @@index([scanId])
+  @@index([category])
+  @@index([severity])
+}
+
+model ScamReport {
+  id                 String       @id @default(cuid())
+  userId             String?
+  user               User?        @relation(fields: [userId], references: [id], onDelete: SetNull)
+  scholarshipId      String?
+  scholarship        Scholarship? @relation(fields: [scholarshipId], references: [id], onDelete: SetNull)
+  scholarshipName    String
+  websiteUrl         String
+  organizationName   String?
+  suspectedFraudType String
+  description        String
+  evidenceText       String?
+  evidenceFileUrl    String?
+  contactEmail       String?
+  status             String       @default("PENDING")
+  adminNotes         String?
+  reviewedBy         String?
+  reviewedAt         DateTime?
+  createdAt          DateTime     @default(now())
+  updatedAt          DateTime     @updatedAt
+
+  @@index([status])
+  @@index([userId])
+}
+
+model SavedScholarship {
+  id            String      @id @default(cuid())
+  userId        String
+  user          User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  scholarshipId String
+  scholarship   Scholarship @relation(fields: [scholarshipId], references: [id], onDelete: Cascade)
+  createdAt     DateTime    @default(now())
+
+  @@unique([userId, scholarshipId])
+  @@index([userId])
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title     String
+  message   String
+  type      String   @default("INFO")
+  isRead    Boolean  @default(false)
+  link      String?
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@index([isRead])
+}
+
+model SourceReference {
+  id                 String      @id @default(cuid())
+  scholarshipId      String
+  scholarship        Scholarship @relation(fields: [scholarshipId], references: [id], onDelete: Cascade)
+  sourceName         String
+  sourceUrl          String
+  verificationMethod String
+  confidenceScore    Float       @default(1.0)
+  retrievedAt        DateTime    @default(now())
+
+  @@index([scholarshipId])
+}
+
+model AdminActivity {
+  id         String   @id @default(cuid())
+  adminId    String
+  admin      User     @relation(fields: [adminId], references: [id], onDelete: Cascade)
+  action     String
+  targetType String
+  targetId   String?
+  details    String?
+  ipAddress  String?
+  createdAt  DateTime @default(now())
+
+  @@index([adminId])
+  @@index([action])
+}
