@@ -1,1 +1,1 @@
-# scholarship-scam-detection-platform
+# scholarship-scam-detection-platform  --
