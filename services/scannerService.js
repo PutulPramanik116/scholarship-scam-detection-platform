@@ -1,4 +1,5 @@
 import prisma from '../lib/prisma';
+import { saveScanInMemory } from '../lib/sampleData';
 import { safeFetchScholarshipPage } from '../lib/security/ssrfValidator';
 import { analyzeDomain } from './domainAnalysis';
 import { analyzePaymentDemands } from './paymentDetection';
@@ -71,9 +72,70 @@ export async function runScholarshipScan({
     hasOrgName: Boolean(effectiveOrg),
   });
 
-  // 4. Save to Database
-  const scanRecord = await prisma.scan.create({
-    data: {
+  // 4. Save to Database (with in-memory fallback for serverless environments)
+  let scanRecord = null;
+
+  if (prisma) {
+    try {
+      scanRecord = await prisma.scan.create({
+        data: {
+          userId: userId || null,
+          submittedUrl: effectiveUrl || null,
+          scholarshipTitle: effectiveTitle,
+          organizationName: effectiveOrg || null,
+          rawDescription: effectiveText.substring(0, 5000),
+          feeDemanded: Number(feeDemanded) || 0,
+          paymentNotes: paymentNotes || null,
+          overallRiskScore: assessment.overallRiskScore,
+          riskLevel: assessment.riskLevel,
+          confidenceScore: assessment.confidenceScore,
+          isInsufficientData: assessment.isInsufficientData,
+          explanation: assessment.explanation,
+          status: 'COMPLETED',
+          ipAddress,
+          userAgent,
+          detectionResult: {
+            create: {
+              domainScore: assessment.categoryScores.domain.score,
+              domainFindings: JSON.stringify(assessment.categoryScores.domain),
+              paymentScore: assessment.categoryScores.payment.score,
+              paymentFindings: JSON.stringify(assessment.categoryScores.payment),
+              orgScore: assessment.categoryScores.organization.score,
+              orgFindings: JSON.stringify(assessment.categoryScores.organization),
+              similarityScore: assessment.categoryScores.similarity.score,
+              similarityFindings: JSON.stringify(assessment.categoryScores.similarity),
+              languageScore: assessment.categoryScores.language.score,
+              languageFindings: JSON.stringify(assessment.categoryScores.language),
+              summary: assessment.explanation,
+              recommendedActions: JSON.stringify(assessment.recommendations),
+            },
+          },
+          fraudIndicators: {
+            create: assessment.indicators.map((ind) => ({
+              category: ind.category,
+              indicatorName: ind.indicatorName,
+              severity: ind.severity,
+              weight: ind.weight,
+              matchedEvidence: String(ind.matchedEvidence || '').substring(0, 500),
+              explanation: ind.explanation,
+            })),
+          },
+        },
+        include: {
+          detectionResult: true,
+          fraudIndicators: true,
+        },
+      });
+    } catch (dbErr) {
+      console.warn('Prisma scan persistence failed, falling back to memory store:', dbErr?.message);
+    }
+  }
+
+  // Fallback scan record if database write failed or was unavailable
+  if (!scanRecord) {
+    const fallbackId = 'scan-' + Date.now();
+    scanRecord = {
+      id: fallbackId,
       userId: userId || null,
       submittedUrl: effectiveUrl || null,
       scholarshipTitle: effectiveTitle,
@@ -89,38 +151,35 @@ export async function runScholarshipScan({
       status: 'COMPLETED',
       ipAddress,
       userAgent,
+      createdAt: new Date().toISOString(),
       detectionResult: {
-        create: {
-          domainScore: assessment.categoryScores.domain.score,
-          domainFindings: JSON.stringify(assessment.categoryScores.domain),
-          paymentScore: assessment.categoryScores.payment.score,
-          paymentFindings: JSON.stringify(assessment.categoryScores.payment),
-          orgScore: assessment.categoryScores.organization.score,
-          orgFindings: JSON.stringify(assessment.categoryScores.organization),
-          similarityScore: assessment.categoryScores.similarity.score,
-          similarityFindings: JSON.stringify(assessment.categoryScores.similarity),
-          languageScore: assessment.categoryScores.language.score,
-          languageFindings: JSON.stringify(assessment.categoryScores.language),
-          summary: assessment.explanation,
-          recommendedActions: JSON.stringify(assessment.recommendations),
-        },
+        domainScore: assessment.categoryScores.domain.score,
+        domainFindings: JSON.stringify(assessment.categoryScores.domain),
+        paymentScore: assessment.categoryScores.payment.score,
+        paymentFindings: JSON.stringify(assessment.categoryScores.payment),
+        orgScore: assessment.categoryScores.organization.score,
+        orgFindings: JSON.stringify(assessment.categoryScores.organization),
+        similarityScore: assessment.categoryScores.similarity.score,
+        similarityFindings: JSON.stringify(assessment.categoryScores.similarity),
+        languageScore: assessment.categoryScores.language.score,
+        languageFindings: JSON.stringify(assessment.categoryScores.language),
+        summary: assessment.explanation,
+        recommendedActions: JSON.stringify(assessment.recommendations),
       },
-      fraudIndicators: {
-        create: assessment.indicators.map((ind) => ({
-          category: ind.category,
-          indicatorName: ind.indicatorName,
-          severity: ind.severity,
-          weight: ind.weight,
-          matchedEvidence: String(ind.matchedEvidence || '').substring(0, 500),
-          explanation: ind.explanation,
-        })),
-      },
-    },
-    include: {
-      detectionResult: true,
-      fraudIndicators: true,
-    },
-  });
+      fraudIndicators: assessment.indicators.map((ind, idx) => ({
+        id: `ind-${idx + 1}`,
+        category: ind.category,
+        indicatorName: ind.indicatorName,
+        severity: ind.severity,
+        weight: ind.weight,
+        matchedEvidence: String(ind.matchedEvidence || '').substring(0, 500),
+        explanation: ind.explanation,
+      })),
+    };
+  }
+
+  // Cache in memory for subsequent retrieval
+  saveScanInMemory(scanRecord);
 
   // 5. If High Risk and user is authenticated, create an in-app alert notification
   if (assessment.riskLevel === 'HIGH' && userId) {

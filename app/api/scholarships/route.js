@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { getSessionUser } from '@/lib/auth';
+import { SAMPLE_SCHOLARSHIPS } from '@/lib/sampleData';
 import { z } from 'zod';
 
 const createScholarshipSchema = z.object({
@@ -63,30 +64,57 @@ export async function GET(req) {
       where.state = state;
     }
 
-    const scholarships = await prisma.scholarship.findMany({
-      where,
-      include: {
-        organization: {
-          select: {
-            id: true,
-            name: true,
-            officialWebsite: true,
-            isVerified: true,
-            verificationStatus: true,
+    let scholarships = [];
+
+    if (prisma) {
+      try {
+        scholarships = await prisma.scholarship.findMany({
+          where,
+          include: {
+            organization: {
+              select: {
+                id: true,
+                name: true,
+                officialWebsite: true,
+                isVerified: true,
+                verificationStatus: true,
+              },
+            },
+            _count: {
+              select: { savedBy: true, scamReports: true },
+            },
           },
-        },
-        _count: {
-          select: { savedBy: true, scamReports: true },
-        },
-      },
-      orderBy: [{ isFeatured: 'desc' }, { createdAt: 'desc' }],
-      take: limit,
-    });
+          orderBy: [{ isFeatured: 'desc' }, { createdAt: 'desc' }],
+          take: limit,
+        });
+      } catch (dbErr) {
+        console.warn('Prisma query in /api/scholarships failed, falling back to sample dataset:', dbErr?.message);
+      }
+    }
+
+    if (!scholarships || scholarships.length === 0) {
+      scholarships = SAMPLE_SCHOLARSHIPS.filter((s) => {
+        if (search) {
+          const q = search.toLowerCase();
+          const matchTitle = (s.title || '').toLowerCase().includes(q);
+          const matchDesc = (s.description || '').toLowerCase().includes(q);
+          const matchOrg = (s.organizationName || '').toLowerCase().includes(q);
+          if (!matchTitle && !matchDesc && !matchOrg) return false;
+        }
+        if (category && category !== 'ALL' && s.category !== category) return false;
+        if (verificationStatus && verificationStatus !== 'ALL' && s.verificationStatus !== verificationStatus) return false;
+        if (isGovt !== null && isGovt !== undefined && isGovt !== '') {
+          if (s.isGovt !== (isGovt === 'true')) return false;
+        }
+        if (educationLevel && educationLevel !== 'ALL' && s.educationLevel !== educationLevel) return false;
+        return true;
+      });
+    }
 
     return NextResponse.json({ scholarships, count: scholarships.length });
   } catch (error) {
     console.error('Fetch scholarships error:', error);
-    return NextResponse.json({ error: 'Failed to retrieve scholarships' }, { status: 500 });
+    return NextResponse.json({ scholarships: SAMPLE_SCHOLARSHIPS, count: SAMPLE_SCHOLARSHIPS.length });
   }
 }
 

@@ -2,6 +2,7 @@ import React from 'react';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import prisma from '../../../lib/prisma';
+import { SAMPLE_SCHOLARSHIPS } from '../../../lib/sampleData';
 import {
   Building,
   Calendar,
@@ -22,13 +23,26 @@ import ReportScamButton from './ReportScamButton';
 export default async function ScholarshipDetailPage({ params }) {
   const { id } = params;
 
-  const scholarship = await prisma.scholarship.findUnique({
-    where: { id },
-    include: {
-      organization: true,
-      sourceReferences: true,
-    },
-  });
+  let scholarship = null;
+
+  if (prisma) {
+    try {
+      scholarship = await prisma.scholarship.findUnique({
+        where: { id },
+        include: {
+          organization: true,
+          sourceReferences: true,
+        },
+      });
+    } catch (err) {
+      console.warn('Prisma query failed in ScholarshipDetailPage, using fallback:', err?.message);
+    }
+  }
+
+  // Fallback to sample scholarships dataset if database has no record
+  if (!scholarship) {
+    scholarship = SAMPLE_SCHOLARSHIPS.find((s) => s.id === id);
+  }
 
   if (!scholarship) {
     notFound();
